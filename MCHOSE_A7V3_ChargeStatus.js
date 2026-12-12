@@ -86,7 +86,11 @@ function queryChargeStatus() {
     const connected = reply[data + 10] !== 0;
     const chargeState = reply[data + 11];
     const batteryPercent = reply[data + 12];
-    logWhenChanged(`Charge data: connected=${connected}, chargeState=${chargeState}, battery=${batteryPercent}%.`);
+    const rawPayload = [];
+    for (let i = 0; i < length && i < 16; i++) {
+        rawPayload.push(reply[data + i].toString(16).padStart(2, "0"));
+    }
+    logWhenChanged(`Charge data: connected=${connected}, chargeState=${chargeState}, battery=${batteryPercent}%, payload=${rawPayload.join(" ")}.`);
 
     if (!connected) return STATUS_UNKNOWN;
     if (chargeState === 1) return STATUS_CHARGING;
