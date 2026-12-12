@@ -10,16 +10,29 @@ let statusSocket = null;
 let currentStatus = STATUS_UNKNOWN;
 let lastPollAt = 0;
 let lastSentAt = 0;
+let lastDiagnostic = null;
 let sequence = 0;
 
 export function Name() { return "MCHOSE A7 V3 Ultra+ Charge Status"; }
 export function Publisher() { return "Community"; }
 export function VendorId() { return 0x3837; }
 export function ProductId() { return 0x1018; }
-export function Type() { return "hid"; }
+export function Type() { return "Hid"; }
 
 export function Validate(endpoint) {
     return endpoint.usage_page === 0xFF01 && endpoint.usage === 0x0001;
+}
+
+function logWhenChanged(message) {
+    if (message === lastDiagnostic) return;
+    device.log(message);
+    lastDiagnostic = message;
+}
+
+function statusName(status) {
+    if (status === STATUS_CHARGING) return "charging";
+    if (status === STATUS_FULL) return "full";
+    return "unknown / idle";
 }
 
 function publishStatus(status, force) {
@@ -28,36 +41,52 @@ function publishStatus(status, force) {
     if (!force && status === currentStatus && now - lastSentAt < 2000) return;
 
     statusSocket.send([
-        BRIDGE_MAGIC[0], BRIDGE_MAGIC[1], BRIDGE_MAGIC[2], BRIDGE_MAGIC[3],
-        status
+        BRIDGE_MAGIC[0], BRIDGE_MAGIC[1], BRIDGE_MAGIC[2], BRIDGE_MAGIC[3], status
     ]);
+    if (status !== currentStatus || force) {
+        device.log(`Charge bridge sending status: ${statusName(status)}`);
+    }
     currentStatus = status;
     lastSentAt = now;
 }
 
 function queryChargeStatus() {
-    // A7 V3 command 0x0900: status query, with XOR checksum over body bytes 1–6.
+    // A7 V3 command 0x0900: status query, with XOR checksum over body bytes 1â€“6.
     const report = [0x4D, 0x01, 0x01, 0x00, 0x00, 0x09, 0x00, sequence, 0x08 ^ sequence];
     while (report.length < 64) report.push(0);
     sequence = (sequence + 1) & 0xFF;
 
     device.write(report, 64);
     const reply = device.read([0x4D], 64, 500);
-    if (!reply || reply.length < 8) return STATUS_UNKNOWN;
+    if (!reply || reply.length < 8) {
+        logWhenChanged(`Charge query got no usable reply (${reply ? reply.length : 0} bytes).`);
+        return STATUS_UNKNOWN;
+    }
 
     const hasReportId = reply[0] === 0x4D;
     const body = hasReportId ? 1 : 0;
-    if (reply[body] !== 0x01) return STATUS_UNKNOWN;
+    if (reply[body] !== 0x01) {
+        logWhenChanged(`Charge reply has unexpected protocol version ${reply[body]}.`);
+        return STATUS_UNKNOWN;
+    }
 
     const length = reply[body + 2];
     const command = reply[body + 3] | (reply[body + 4] << 8);
-    if (command !== 0x0900 || length < 13) return STATUS_UNKNOWN;
+    if (command !== 0x0900 || length < 13) {
+        logWhenChanged(`Charge reply mismatch (command 0x${command.toString(16)}, length ${length}).`);
+        return STATUS_UNKNOWN;
+    }
 
     const data = body + 7;
-    if (reply.length <= data + 12) return STATUS_UNKNOWN;
+    if (reply.length <= data + 12) {
+        logWhenChanged(`Charge reply is truncated (${reply.length} bytes).`);
+        return STATUS_UNKNOWN;
+    }
+
     const connected = reply[data + 10] !== 0;
     const chargeState = reply[data + 11];
     const batteryPercent = reply[data + 12];
+    logWhenChanged(`Charge data: connected=${connected}, chargeState=${chargeState}, battery=${batteryPercent}%.`);
 
     if (!connected) return STATUS_UNKNOWN;
     if (chargeState === 1) return STATUS_CHARGING;
@@ -66,12 +95,22 @@ function queryChargeStatus() {
 }
 
 export function Initialize() {
-    statusSocket = udp.createSocket();
-    statusSocket.connect("127.0.0.1", STATUS_PORT);
     currentStatus = STATUS_UNKNOWN;
     lastPollAt = 0;
     lastSentAt = 0;
-    publishStatus(STATUS_UNKNOWN, true);
+    lastDiagnostic = null;
+    sequence = 0;
+
+    try {
+        statusSocket = udp.createSocket();
+        statusSocket.on("error", (error) => device.log(`Charge bridge send error: ${error}`));
+        statusSocket.connect("127.0.0.1", STATUS_PORT);
+        device.log("A7 V3 charge monitor initialized; sending to dock plugin.");
+        publishStatus(STATUS_UNKNOWN, true);
+    } catch (error) {
+        device.log(`Charge monitor initialization failed: ${error}`);
+        statusSocket = null;
+    }
 }
 
 export function Render() {
@@ -83,7 +122,7 @@ export function Render() {
     try {
         status = queryChargeStatus();
     } catch (error) {
-        status = STATUS_UNKNOWN;
+        logWhenChanged(`Charge poll failed: ${error}`);
     }
     publishStatus(status, false);
 }
@@ -92,7 +131,4 @@ export function Shutdown() {
     if (statusSocket) statusSocket.close();
     statusSocket = null;
 }
-
-
-
 
