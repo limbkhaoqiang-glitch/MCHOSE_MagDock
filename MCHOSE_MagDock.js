@@ -1,4 +1,4 @@
-import { udp } from "@SignalRGB/udp";
+import udp from "@SignalRGB/udp";
 
 const STATUS_PORT = 47631;
 const BRIDGE_MAGIC = [0x4D, 0x43, 0x48, 0x53]; // "MCHS"
@@ -92,4 +92,5 @@ export function Shutdown() {
     if (statusSocket) statusSocket.close();
     statusSocket = null;
 }
+
 
