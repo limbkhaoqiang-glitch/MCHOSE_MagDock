@@ -1,4 +1,4 @@
-import udp from "@SignalRGB/udp";
+import { udp } from "@SignalRGB/udp";
 
 const STATUS_PORT = 47631;
 const BRIDGE_MAGIC = [0x4D, 0x43, 0x48, 0x53]; // "MCHS"
@@ -53,7 +53,7 @@ function publishStatus(status, force) {
 }
 
 function queryChargeStatus() {
-    // A7 V3 command 0x0900: status query, with XOR checksum over body bytes 1â€“6.
+    // A7 V3 command 0x0900: status query, with XOR checksum over body bytes 1–6.
     const report = [0x4D, 0x01, 0x01, 0x00, 0x00, 0x09, 0x00, sequence, 0x08 ^ sequence];
     while (report.length < 64) report.push(0);
     sequence = (sequence + 1) & 0xFF;
