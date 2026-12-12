@@ -12,6 +12,7 @@ let mouseStatus = STATUS_UNKNOWN;
 let lastStatusAt = 0;
 let lastOutputKey = null;
 let lastLoggedStatus = null;
+let lastIgnoredPacket = null;
 
 export function Name() { return "MCHOSE MagDock"; }
 export function Publisher() { return "Community"; }
@@ -42,12 +43,35 @@ function sendDockColor(color, effect) {
 }
 
 function readMouseStatus(data) {
-    if (!data || data.length < 5) return;
+    if (!data || data.length < 5) {
+        const diagnostic = `Ignored short charge packet (${data ? data.length : 0} bytes).`;
+        if (diagnostic !== lastIgnoredPacket) {
+            device.log(diagnostic);
+            lastIgnoredPacket = diagnostic;
+        }
+        return;
+    }
     if (data[0] !== BRIDGE_MAGIC[0] || data[1] !== BRIDGE_MAGIC[1] ||
-        data[2] !== BRIDGE_MAGIC[2] || data[3] !== BRIDGE_MAGIC[3]) return;
+        data[2] !== BRIDGE_MAGIC[2] || data[3] !== BRIDGE_MAGIC[3]) {
+        const sample = Array.from(data).slice(0, 8).map(byte => byte.toString(16).padStart(2, "0")).join(" ");
+        const diagnostic = `Ignored charge packet with unexpected header (${data.length} bytes): ${sample}.`;
+        if (diagnostic !== lastIgnoredPacket) {
+            device.log(diagnostic);
+            lastIgnoredPacket = diagnostic;
+        }
+        return;
+    }
 
     const status = data[4];
-    if (status !== STATUS_UNKNOWN && status !== STATUS_CHARGING && status !== STATUS_FULL) return;
+    if (status !== STATUS_UNKNOWN && status !== STATUS_CHARGING && status !== STATUS_FULL) {
+        const diagnostic = `Ignored charge packet with unknown status ${status}.`;
+        if (diagnostic !== lastIgnoredPacket) {
+            device.log(diagnostic);
+            lastIgnoredPacket = diagnostic;
+        }
+        return;
+    }
+    lastIgnoredPacket = null;
     mouseStatus = status;
     lastStatusAt = Date.now();
     if (status !== lastLoggedStatus) {
@@ -62,6 +86,7 @@ export function Initialize() {
     lastStatusAt = 0;
     lastOutputKey = null;
     lastLoggedStatus = null;
+    lastIgnoredPacket = null;
 
     try {
         statusSocket = udp.createSocket();
