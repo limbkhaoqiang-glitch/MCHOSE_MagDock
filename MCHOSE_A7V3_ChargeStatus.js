@@ -12,6 +12,8 @@ let lastPollAt = 0;
 let lastSentAt = 0;
 let lastDiagnostic = null;
 let sequence = 0;
+let lastConfirmedChargeAt = 0;
+const CHARGE_GRACE_MS = 20000;
 
 export function Name() { return "MCHOSE A7 V3 Ultra+ Charge Status"; }
 export function Publisher() { return "Community"; }
@@ -40,9 +42,9 @@ function publishStatus(status, force) {
     if (!statusSocket) return;
     if (!force && status === currentStatus && now - lastSentAt < 2000) return;
 
-    statusSocket.send([
+    statusSocket.write([
         BRIDGE_MAGIC[0], BRIDGE_MAGIC[1], BRIDGE_MAGIC[2], BRIDGE_MAGIC[3], status
-    ]);
+    ], "127.0.0.1", STATUS_PORT);
     if (status !== currentStatus || force) {
         device.log(`Charge bridge sending status: ${statusName(status)}`);
     }
@@ -60,27 +62,27 @@ function queryChargeStatus() {
     const reply = device.read([0x4D], 64, 500);
     if (!reply || reply.length < 8) {
         logWhenChanged(`Charge query got no usable reply (${reply ? reply.length : 0} bytes).`);
-        return STATUS_UNKNOWN;
+        return null;
     }
 
     const hasReportId = reply[0] === 0x4D;
     const body = hasReportId ? 1 : 0;
     if (reply[body] !== 0x01) {
         logWhenChanged(`Charge reply has unexpected protocol version ${reply[body]}.`);
-        return STATUS_UNKNOWN;
+        return null;
     }
 
     const length = reply[body + 2];
     const command = reply[body + 3] | (reply[body + 4] << 8);
     if (command !== 0x0900 || length < 13) {
         logWhenChanged(`Charge reply mismatch (command 0x${command.toString(16)}, length ${length}).`);
-        return STATUS_UNKNOWN;
+        return null;
     }
 
     const data = body + 7;
     if (reply.length <= data + 12) {
         logWhenChanged(`Charge reply is truncated (${reply.length} bytes).`);
-        return STATUS_UNKNOWN;
+        return null;
     }
 
     const connected = reply[data + 10] !== 0;
@@ -104,11 +106,11 @@ export function Initialize() {
     lastSentAt = 0;
     lastDiagnostic = null;
     sequence = 0;
+    lastConfirmedChargeAt = 0;
 
     try {
         statusSocket = udp.createSocket();
         statusSocket.on("error", (error) => device.log(`Charge bridge send error: ${error}`));
-        statusSocket.connect("127.0.0.1", STATUS_PORT);
         device.log("A7 V3 charge monitor initialized; sending to dock plugin.");
         publishStatus(STATUS_UNKNOWN, true);
     } catch (error) {
@@ -122,13 +124,21 @@ export function Render() {
     if (now - lastPollAt < 1500) return;
     lastPollAt = now;
 
-    let status = STATUS_UNKNOWN;
+    let status = null;
     try {
         status = queryChargeStatus();
     } catch (error) {
         logWhenChanged(`Charge poll failed: ${error}`);
     }
-    publishStatus(status, false);
+    if (status === STATUS_CHARGING) {
+        lastConfirmedChargeAt = now;
+    } else if (status === STATUS_UNKNOWN && lastConfirmedChargeAt && now - lastConfirmedChargeAt < CHARGE_GRACE_MS) {
+        // The device occasionally returns a valid but transient idle state while still charging.
+        status = STATUS_CHARGING;
+    }
+    // Malformed or unrelated HID replies do not represent a status update. Keep the last
+    // known state and let the dock's heartbeat timeout handle an inactive helper.
+    if (status !== null) publishStatus(status, false);
 }
 
 export function Shutdown() {
