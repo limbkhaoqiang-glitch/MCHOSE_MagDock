@@ -11,12 +11,13 @@ let statusSocket = null;
 let mouseStatus = STATUS_UNKNOWN;
 let lastStatusAt = 0;
 let lastOutputKey = null;
+let lastLoggedStatus = null;
 
 export function Name() { return "MCHOSE MagDock"; }
 export function Publisher() { return "Community"; }
 export function VendorId() { return 0x3837; }
 export function ProductId() { return 0x1012; }
-export function Type() { return "hid"; }
+export function Type() { return "Hid"; }
 
 export function Size() { return [3, 3]; }
 export function LedNames() { return ["Charging Dock RGB"]; }
@@ -49,17 +50,29 @@ function readMouseStatus(data) {
     if (status !== STATUS_UNKNOWN && status !== STATUS_CHARGING && status !== STATUS_FULL) return;
     mouseStatus = status;
     lastStatusAt = Date.now();
+    if (status !== lastLoggedStatus) {
+        const label = status === STATUS_CHARGING ? "charging" : status === STATUS_FULL ? "full" : "unknown / idle";
+        device.log(`Charge bridge received status: ${label}.`);
+        lastLoggedStatus = status;
+    }
 }
 
 export function Initialize() {
     mouseStatus = STATUS_UNKNOWN;
     lastStatusAt = 0;
     lastOutputKey = null;
+    lastLoggedStatus = null;
 
-    statusSocket = udp.createSocket();
-    statusSocket.on("message", readMouseStatus);
-    statusSocket.on("error", (error) => device.log(`Charge status bridge error: ${error}`));
-    statusSocket.bind(STATUS_PORT);
+    try {
+        statusSocket = udp.createSocket();
+        statusSocket.on("message", readMouseStatus);
+        statusSocket.on("error", (error) => device.log(`Charge status bridge error: ${error}`));
+        statusSocket.bind(STATUS_PORT);
+        device.log(`MCHOSE MagDock initialized; listening on UDP ${STATUS_PORT}.`);
+    } catch (error) {
+        device.log(`Charge status listener initialization failed: ${error}`);
+        statusSocket = null;
+    }
 }
 
 export function Render() {
@@ -84,8 +97,15 @@ export function Render() {
     const outputKey = `${status}:${effect}:${color[0]}:${color[1]}:${color[2]}`;
     if (outputKey === lastOutputKey) return;
 
-    sendDockColor(color, effect);
-    lastOutputKey = outputKey;
+    try {
+        sendDockColor(color, effect);
+        device.log(status === STATUS_CHARGING ? "Applying blinking red charging override." :
+            status === STATUS_FULL ? "Applying blinking green full-charge override." :
+            "Applying SignalRGB canvas color.");
+        lastOutputKey = outputKey;
+    } catch (error) {
+        device.log(`MagDock color write failed: ${error}`);
+    }
 }
 
 export function Shutdown() {
