@@ -12,7 +12,7 @@ let mouseStatus = STATUS_UNKNOWN;
 let lastStatusAt = 0;
 let lastOutputKey = null;
 
-export function Name() { return "MCHOSE A7 V3 Ultra+ Magnetic Charging Dock"; }
+export function Name() { return "MCHOSE MagDock"; }
 export function Publisher() { return "Community"; }
 export function VendorId() { return 0x3837; }
 export function ProductId() { return 0x1012; }
@@ -92,5 +92,6 @@ export function Shutdown() {
     if (statusSocket) statusSocket.close();
     statusSocket = null;
 }
+
 
 
