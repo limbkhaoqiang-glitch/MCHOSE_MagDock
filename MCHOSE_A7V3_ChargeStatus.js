@@ -1,4 +1,4 @@
-import { udp } from "@SignalRGB/udp";
+import udp from "@SignalRGB/udp";
 
 const STATUS_PORT = 47631;
 const BRIDGE_MAGIC = [0x4D, 0x43, 0x48, 0x53]; // "MCHS"
@@ -42,8 +42,8 @@ function queryChargeStatus() {
     sequence = (sequence + 1) & 0xFF;
 
     device.write(report, 64);
-    const reply = device.read(64);
-    if (!reply || reply.length < 20) return STATUS_UNKNOWN;
+    const reply = device.read([0x4D], 64, 500);
+    if (!reply || reply.length < 8) return STATUS_UNKNOWN;
 
     const hasReportId = reply[0] === 0x4D;
     const body = hasReportId ? 1 : 0;
@@ -54,6 +54,7 @@ function queryChargeStatus() {
     if (command !== 0x0900 || length < 13) return STATUS_UNKNOWN;
 
     const data = body + 7;
+    if (reply.length <= data + 12) return STATUS_UNKNOWN;
     const connected = reply[data + 10] !== 0;
     const chargeState = reply[data + 11];
     const batteryPercent = reply[data + 12];
@@ -91,5 +92,7 @@ export function Shutdown() {
     if (statusSocket) statusSocket.close();
     statusSocket = null;
 }
+
+
 
 
